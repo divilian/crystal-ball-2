@@ -1,0 +1,797 @@
+\chapter{Covariance}
+\label{ch:covariance}
+
+\index{covariance}
+\index{correlation}
+\index{scatterplot}
+\index{measurement fusion}
+
+At the end of the previous chapter, nearby observations received more weight
+because they were more relevant to the point LOWESS was trying to estimate.
+Distance is not the only reason to trust one piece of information more than
+another, though. Sometimes one measurement is simply more reliable.
+
+Suppose two thermometers are trying to measure the same true temperature.
+They're both correct \textit{on average}, but thermometer 1 has a standard
+deviation of 2 degrees while thermometer 2 has a standard deviation of only 1.
+You take one reading from each. What should you report?
+
+The obvious answer is their average. Averaging is, after all, what respectable
+people do when two numbers disagree. Oddly enough, that answer has standard
+deviation about 1.118, which is \textit{worse} than throwing thermometer 1
+away and using thermometer 2 by itself. But a blend that gives 20\% of the
+weight to thermometer 1 and 80\% to thermometer 2 has standard deviation about
+0.894, which is better than either thermometer on its own.
+
+Where did 20\% and 80\% come from? Why did the ordinary average make things
+worse? And what happens if both thermometers share the same calibration error?
+The quantity that answers all three questions is \textbf{covariance}.
+
+Covariance is the raw, unit-bearing measure of how two variables vary
+together. It sits one layer beneath the correlation coefficient you've
+already used, scales naturally to many variables at once, and lets us predict
+what happens to uncertainty when variables are added, subtracted, transformed,
+or blended.
+
+There will be some algebra in this chapter, but every important claim will
+also get checked with NumPy. I'd rather you believe your own random numbers
+than my algebra.
+
+\section{Two variables, varying together}
+
+Let's manufacture some people. Using the synthetic-data skills from earlier
+chapters, we'll generate 500 heights (in inches) and give each person a weight
+(in pounds) that depends on height, plus some noise:
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=single,framesep=3mm]
+import numpy as np
+rng = np.random.default_rng(219)
+n = 500
+heights = rng.normal(67, 3, n)
+weights = 5.0*heights - 180 + rng.normal(0, 15, n)
+\end{Verbatim}
+
+Plot these against each other (Figure~\ref{fig:covquad}) and you'll see the
+familiar tilted blob: taller people tend to be heavier. Covariance turns that
+``tend to'' into a number.
+
+For each person, ask two questions:
+
+\begin{compactitem}
+\item How far is this person's height above or below the average height?
+\item How far is this person's weight above or below the average weight?
+\end{compactitem}
+
+Then multiply those two deviations together. A tall-and-heavy person gives a
+positive product (positive times positive); so does a short-and-light person
+(negative times negative). The mismatches -- tall-but-light and
+short-but-heavy -- give negative products.
+
+For a sample of $n$ paired observations $(x_i,y_i)$, the \textbf{sample
+covariance} is
+
+\begin{align*}
+s_{xy}
+  = \frac{1}{n-1}
+    \sum_{i=1}^{n}(x_i-\bar{x})(y_i-\bar{y}).
+\end{align*}
+\vspace{-.2in}
+
+In words: \textit{average the products of the centered values}. If the two
+variables tend to be above their means together and below their means together,
+the positive products dominate and covariance is positive. If one tends to be
+high when the other is low, covariance is negative. If there is no overall
+\textit{linear} co-movement, the positive and negative contributions cancel
+toward zero.
+
+That word ``linear'' matters. A covariance near zero says that no consistent
+upward or downward tilt remains; it does not rule out every possible
+relationship between the variables. We'll return to that warning shortly.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.78\textwidth,
+  alt={Scatter plot of weight in pounds (vertical axis, about 90 to 225)
+  against height in inches (horizontal axis, about 57 to 78): 500 points in
+  an elongated cloud rising from lower left to upper right. Dashed lines at
+  the mean height, about 67 inches, and the mean weight, about 156 pounds,
+  divide the plot into four quadrants, marked with a plus sign at upper right
+  and lower left and a minus sign at upper left and lower right. Most points
+  fall in the two plus quadrants.}]{covheightweight.png}
+\caption{Our 500 synthetic people. The dashed lines mark the sample means.
+Points in the upper-right and lower-left quadrants have centered height and
+weight values with the same sign, so they contribute positively to covariance.
+Points in the other two quadrants contribute negatively. The positive
+contributions dominate, producing a sample covariance of about 47.4
+inch-pounds.}
+\label{fig:covquad}
+\end{figure}
+
+\index{cov()@\texttt{np.cov()} function}
+\index{cov()@\texttt{DataFrame.cov()} method}
+
+NumPy computes the covariances directly:
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=single,framesep=3mm]
+print(np.cov(heights, weights).round(1))
+\end{Verbatim}
+\vspace{-.2in}
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=leftline,framesep=5mm,framerule=1mm]
+[[  9.9  47.4]
+ [ 47.4 470.1]]
+\end{Verbatim}
+
+Surprise: you asked about two variables and got a $2\times2$ grid. That's on
+purpose, and we'll embrace it in a moment. For now, read it like a
+multiplication table.
+
+The entries on the main diagonal are each variable's covariance
+\textit{with itself}. If you stare at the definition above, you'll see that
+this is just the ordinary \textbf{variance}: about 9.9 square inches for
+height (sensible, since we generated heights with a standard deviation of 3)
+and about 470.1 square pounds for weight. The off-diagonal value, 47.4, is the
+covariance between height and weight. It appears twice because
+
+\begin{align*}
+\operatorname{Cov}(X,Y)=\operatorname{Cov}(Y,X).
+\end{align*}
+\vspace{-.2in}
+
+Pandas offers the same operation through a \texttt{DataFrame}'s
+\texttt{cov()} method. NumPy is simply more convenient for the arrays we're
+using here.
+
+\subsection{The units problem, and correlation revealed}
+
+\index{units}
+\index{correlation coefficient}
+
+What does 47.4 \textit{mean}, though? Its units are inch-pounds, which I defy
+you to visualize. It's also hostage to those units: measure the same people in
+centimeters and kilograms and the covariance changes, even though the
+underlying relationship hasn't changed a whit.
+
+The fix is to divide out the units. If $s_x$ and $s_y$ are the two sample
+standard deviations, then
+
+\begin{align*}
+r_{xy}=\frac{s_{xy}}{s_xs_y}.
+\end{align*}
+\vspace{-.2in}
+
+In Python:
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=single,framesep=3mm]
+s_xy = np.cov(heights, weights)[0,1]
+r_xy = s_xy / (heights.std(ddof=1) * weights.std(ddof=1))
+print(round(r_xy, 2))
+\end{Verbatim}
+\vspace{-.2in}
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=leftline,framesep=5mm,framerule=1mm]
+0.69
+\end{Verbatim}
+
+The units cancel, the result is trapped between $-1$ and $1$, and -- plot
+twist -- you've met it before. This is exactly the \textbf{correlation
+coefficient} from our EDA work. Correlation is covariance, laundered of its
+units. The cleaned-up number is easier for humans to compare; covariance is
+the machinery underneath, and it is the quantity that naturally appears in
+the calculations ahead.
+
+One caution is worth making explicit:
+
+\begin{center}
+\textit{zero covariance does not, in general, mean independence.}
+\end{center}
+
+For example, if $X$ is spread symmetrically around zero and $Y=X^2$, knowing
+$X$ tells you $Y$ exactly -- hardly independence -- but positive and negative
+values of $X$ can make the covariance cancel to zero. Zero covariance means
+``no linear association.'' For variables that are \textit{jointly normal},
+zero covariance really does imply independence, but that is a useful special
+case rather than the general rule.
+
+\section{The covariance matrix}
+
+\index{covariance matrix}
+\index{matrix}
+
+The $2\times2$ grid above has a name. For two variables $X$ and $Y$, their
+\textbf{covariance matrix} is
+
+\begin{align*}
+\Sigma
+=
+\begin{bmatrix}
+\sigma_X^2 & \sigma_{XY} \\
+\sigma_{XY} & \sigma_Y^2
+\end{bmatrix},
+\end{align*}
+\vspace{-.2in}
+
+where the diagonal entries are variances and the off-diagonal entries are
+covariances. The Greek capital sigma, $\Sigma$, is a conventional symbol for a
+covariance matrix.
+
+The grid generalizes beautifully. Give \texttt{np.cov()} three variables --
+let's add shoe sizes, also built from height -- and you get a $3\times3$
+matrix:
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=single,framesep=3mm]
+shoes = 0.4*heights - 13 + rng.normal(0, 0.8, n)
+print(np.cov(np.stack([heights, weights, shoes])).round(1))
+\end{Verbatim}
+\vspace{-.2in}
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=leftline,framesep=5mm,framerule=1mm]
+[[  9.9  47.4   4.1]
+ [ 47.4 470.1  19.2]
+ [  4.1  19.2   2.3]]
+\end{Verbatim}
+
+Reading it is always the same drill: variances down the diagonal, covariances
+everywhere else, and symmetry across the diagonal. Row 1, column 3 asks the
+same question as row 3, column 1. One matrix summarizes every pairwise linear
+relationship in the collection.
+
+If matrix notation is your thing, the whole definition can be compressed into
+one line. Put all the variables into a column vector $\mathbf{x}$, and let
+$\boldsymbol{\mu}$ be its mean vector. Then
+
+\begin{align*}
+\Sigma
+=\operatorname{Cov}(\mathbf{x})
+=\mathbb{E}\!\left[
+(\mathbf{x}-\boldsymbol{\mu})
+(\mathbf{x}-\boldsymbol{\mu})^{\mathsf{T}}
+\right].
+\end{align*}
+\vspace{-.2in}
+
+The product inside the brackets fills a matrix with all the deviation-products
+we computed one pair at a time earlier.
+
+Not every symmetric grid of numbers is a possible covariance matrix. A valid
+one must never predict a negative variance for any weighted combination of its
+variables. In matrix language, this condition is
+
+\begin{align*}
+\mathbf{a}^{\mathsf{T}}\Sigma\mathbf{a}\ge 0
+\qquad\text{for every vector }\mathbf{a}.
+\end{align*}
+\vspace{-.2in}
+
+Mathematicians call such a matrix \textbf{positive semidefinite}. The name is
+less important here than the interpretation: no real random quantity can have
+negative spread.
+
+\section{Clouds: the two-variable Gaussian}
+
+\index{Gaussian, multivariate}
+\index{multivariate normal distribution}
+\index{multivariate\_normal()@\texttt{rng.multivariate\_normal()}}
+
+Here's where the machinery starts paying rent. Back in the KDE chapter we met
+the normal distribution, the endlessly recurring bell curve for a single
+variable. Its two-variable sibling is a \textit{cloud}: an elliptical blob of
+points. The covariance matrix controls the cloud's shape.
+
+Don't take my word for it -- generate one:
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=single,framesep=3mm]
+Sigma = np.array([[ 9., 12.],
+                  [12., 25.]])
+pts = rng.multivariate_normal([0, 0], Sigma, size=2000)
+print(np.cov(pts.T).round(1))
+\end{Verbatim}
+\vspace{-.2in}
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=leftline,framesep=5mm,framerule=1mm]
+[[ 9.1 12.2]
+ [12.2 25.6]]
+\end{Verbatim}
+
+We \textit{asked} for a cloud with covariance matrix \texttt{Sigma}, and the
+2,000 sampled points have -- up to ordinary sampling wiggle -- that same
+covariance matrix. The diagonal entries say that the marginal standard
+deviations are 3 and 5. The positive off-diagonal says that large $x$ values
+tend to arrive with large $y$ values, tilting the cloud upward.
+
+Figure~\ref{fig:covclouds} keeps the two diagonal entries fixed and changes
+only the off-diagonal entry. With covariance $+12$, the cloud tilts upward.
+With covariance 0, it is axis-aligned. With covariance $-12$, it tilts
+downward. The separate horizontal and vertical spreads remain the same; what
+changes is how the two coordinates move \textit{together}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth,
+  alt={Three side-by-side scatter plots of 2,000 points each, x from about
+  -10 to 10 and y from about -15 to 17, each titled with its Sigma matrix.
+  Left, off-diagonal covariance 12: a narrow ellipse tilted steeply upward.
+  Middle, covariance 0: an upright, axis-aligned ellipse, taller than it is
+  wide. Right, covariance -12: a narrow ellipse tilted steeply downward. The
+  horizontal and vertical extents are the same in all three.}]{covclouds.png}
+\caption{Three Gaussian clouds with the same marginal variances, 9 and 25,
+but different covariances. The off-diagonal entry changes the orientation of
+the joint cloud without changing either variable's individual spread. In this
+jointly normal setting, the zero-covariance middle cloud also has independent
+coordinates.}
+\label{fig:covclouds}
+\end{figure}
+
+\section{Adding and subtracting uncertain quantities}
+
+\index{variance!of a linear combination}
+\index{linear combination}
+
+Before we transform an entire cloud, let's work out what happens to one
+combination of two variables. Suppose
+
+\begin{align*}
+Z=aX+bY.
+\end{align*}
+\vspace{-.2in}
+
+Its variance is
+
+\begin{align*}
+\operatorname{Var}(aX+bY)
+  ={}&a^2\operatorname{Var}(X)
+     +b^2\operatorname{Var}(Y)\\
+    &+2ab\operatorname{Cov}(X,Y).
+\end{align*}
+\vspace{-.2in}
+
+That final covariance term is the whole reason this chapter exists. The
+variability of a sum depends not only on how much the two ingredients vary,
+but also on whether they vary in the same direction.
+
+Two useful special cases are
+
+\begin{align*}
+\operatorname{Var}(X+Y)
+  &=\operatorname{Var}(X)+\operatorname{Var}(Y)
+    +2\operatorname{Cov}(X,Y),\\
+\operatorname{Var}(X-Y)
+  &=\operatorname{Var}(X)+\operatorname{Var}(Y)
+    -2\operatorname{Cov}(X,Y).
+\end{align*}
+
+You've probably heard the shortcut ``variances add.'' Like most slogans, it
+is catchy, useful, and missing an important footnote. Variances add when the
+covariance is zero -- as it is for independent variables -- but not in
+general. Positively associated errors reinforce one another in a sum and
+partly cancel in a difference. Negatively associated errors do the reverse.
+
+For the Gaussian cloud above,
+
+\begin{align*}
+\operatorname{Var}(X)&=9, &
+\operatorname{Var}(Y)&=25, &
+\operatorname{Cov}(X,Y)&=12.
+\end{align*}
+
+Therefore
+
+\begin{align*}
+\operatorname{Var}(X+Y)&=9+25+2(12)=58,\\
+\operatorname{Var}(X-Y)&=9+25-2(12)=10.
+\end{align*}
+
+The sum swings widely because the two variables usually push in the same
+direction. Their difference is steadier because much of that common movement
+cancels.
+
+We can also ask how the sum and difference move together:
+
+\begin{align*}
+\operatorname{Cov}(X+Y,X-Y)
+  &=\operatorname{Var}(X)-\operatorname{Var}(Y)\\
+  &=9-25=-16.
+\end{align*}
+
+So the two new quantities should have covariance matrix
+
+\begin{align*}
+\begin{bmatrix}
+58 & -16\\
+-16 & 10
+\end{bmatrix}.
+\end{align*}
+\vspace{-.2in}
+
+Now let's get the same answer all at once.
+
+\section{The matrix shorthand: $A\Sigma A^{\mathsf{T}}$}
+
+\index{linear transformation}
+\index{covariance!transformation}
+
+Put the original variables into a column vector and define a new vector
+containing their sum and difference:
+
+\begin{align*}
+\mathbf{x}
+&=
+\begin{bmatrix}X\\Y\end{bmatrix},
+&
+\mathbf{y}
+&=
+\begin{bmatrix}X+Y\\X-Y\end{bmatrix}.
+\end{align*}
+
+This transformation can be written as
+
+\begin{align*}
+\mathbf{y}=A\mathbf{x},
+\qquad
+A=
+\begin{bmatrix}
+1&1\\
+1&-1
+\end{bmatrix}.
+\end{align*}
+\vspace{-.2in}
+
+The covariance of the transformed vector is
+
+\begin{align*}
+\operatorname{Cov}(\mathbf{y})
+  =A\Sigma A^{\mathsf{T}}.
+\end{align*}
+\vspace{-.2in}
+
+This isn't a separate miracle from the scalar formula in the previous
+section. The notation has put on a tuxedo, but underneath it is the same
+variance-and-covariance bookkeeping. For our example,
+
+\begin{align*}
+A\Sigma A^{\mathsf{T}}
+&=
+\begin{bmatrix}
+1&1\\
+1&-1
+\end{bmatrix}
+\begin{bmatrix}
+9&12\\
+12&25
+\end{bmatrix}
+\begin{bmatrix}
+1&1\\
+1&-1
+\end{bmatrix}^{\mathsf{T}}\\[4pt]
+&=
+\begin{bmatrix}
+58&-16\\
+-16&10
+\end{bmatrix},
+\end{align*}
+
+exactly as we calculated one entry at a time.
+
+The simulation check is short:
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=single,framesep=3mm]
+A = np.array([[1.,  1.],       # first new variable: x + y
+              [1., -1.]])      # second new variable: x - y
+
+new_pts = pts @ A.T
+print(np.cov(new_pts.T).round(1))
+print(A @ Sigma @ A.T)
+\end{Verbatim}
+\vspace{-.2in}
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=leftline,framesep=5mm,framerule=1mm]
+[[ 59.1 -16.4]
+ [-16.4  10.2]]
+[[ 58. -16.]
+ [-16.  10.]]
+\end{Verbatim}
+
+The first matrix is measured from 2,000 transformed samples; the second is the
+exact covariance predicted before moving a single point. The small discrepancy
+is ordinary finite-sample variation.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.98\textwidth,
+  alt={Two scatter plots of the same 2,000 points. Left, titled before,
+  samples of x, covariance Sigma: the upward-tilted ellipse from the first
+  cloud, x from -10 to 10 and y from -15 to 17. Right, titled after, y = Ax,
+  covariance A Sigma A transpose: the same points in the new coordinates x
+  plus y (horizontal, -25 to 25) and x minus y (vertical, -13 to 10), now a
+  wider, flatter ellipse tilted downward.}]{covtransform.png}
+\caption{The points are transformed by $\mathbf{y}=A\mathbf{x}$; their
+covariance is transformed by $\operatorname{Cov}(\mathbf{y})=
+A\Sigma A^{\mathsf{T}}$. The $X+Y$ coordinate has variance 58, the $X-Y$
+coordinate has variance 10, and their covariance is $-16$. The displayed
+clouds use the same 2,000 samples, so only the coordinate system has changed.}
+\label{fig:covtransform}
+\end{figure}
+
+The center transforms too. If $\boldsymbol{\mu}_{x}$ is the original mean,
+then $\boldsymbol{\mu}_{y}=A\boldsymbol{\mu}_{x}$. Adding a fixed offset
+$\mathbf{b}$ moves the center but does not change the covariance:
+
+\begin{align*}
+\mathbf{y}=A\mathbf{x}+\mathbf{b}
+\quad\Longrightarrow\quad
+\begin{cases}
+\boldsymbol{\mu}_{y}=A\boldsymbol{\mu}_{x}+\mathbf{b},\\
+\Sigma_y=A\Sigma_xA^{\mathsf{T}}.
+\end{cases}
+\end{align*}
+
+For a genuinely nonlinear transformation, the simple covariance formula is
+no longer exact. You can always push many random samples through the function
+and measure the resulting cloud. Another common approximation replaces the
+function locally by its tangent matrix (its \textbf{Jacobian}) and applies the
+same $A\Sigma A^{\mathsf{T}}$ rule. That idea will reappear whenever uncertainty
+must be propagated through a model.
+
+\section{Returning to the two thermometers}
+
+\index{inverse-variance weighting}
+\index{weighted average}
+\index{measurement!combining}
+\index{sensor fusion}
+
+We're now equipped to solve the puzzle from the beginning rather than merely
+announce its answer.
+
+Let the two readings be
+
+\begin{align*}
+M_1=T+E_1,
+\qquad
+M_2=T+E_2,
+\end{align*}
+\vspace{-.2in}
+
+where $T$ is the true temperature and $E_1,E_2$ are zero-mean measurement
+errors. Their standard deviations are
+
+\begin{align*}
+\sigma_1=2,
+\qquad
+\sigma_2=1,
+\end{align*}
+
+so their variances are 4 and 1.
+
+Consider every weighted average of the form
+
+\begin{align*}
+\widehat{T}=wM_1+(1-w)M_2.
+\end{align*}
+\vspace{-.2in}
+
+The weights add to 1, so if both thermometers are unbiased, the blend is
+unbiased too. Its error is $wE_1+(1-w)E_2$, and therefore
+
+\begin{align*}
+\operatorname{Var}(\widehat{T}-T)
+={}&w^2\sigma_1^2+(1-w)^2\sigma_2^2\\
+ &+2w(1-w)\operatorname{Cov}(E_1,E_2).
+\end{align*}
+\vspace{-.2in}
+
+First suppose the thermometer errors are independent, so their covariance is
+zero. The ordinary average uses $w=1/2$:
+
+\begin{align*}
+\operatorname{Var}\!\left(\frac{M_1+M_2}{2}-T\right)
+&=\frac{1}{4}(4)+\frac{1}{4}(1)\\
+&=1.25,
+\end{align*}
+
+and hence its standard deviation is $\sqrt{1.25}\approx1.118$. The noisier thermometer has 
+damaged the good one because a 50--50 average
+pretends the two are equally reliable. This is admirably democratic and
+statistically foolish.
+
+For a general weight $w$, the independent-error variance is
+
+\begin{align*}
+V(w)
+&=4w^2+(1-w)^2\\
+&=5\left(w-\frac{1}{5}\right)^2+\frac{4}{5}.
+\end{align*}
+
+The squared term is smallest when $w=1/5$. Thus the best blend gives 20\% of
+the weight to thermometer 1 and 80\% to thermometer 2. Its variance is
+$4/5=0.8$, so its standard deviation is
+
+\begin{align*}
+\sqrt{0.8}\approx0.894.
+\end{align*}
+\vspace{-.2in}
+
+The general rule for independent, unbiased measurements is to weight each one
+in proportion to the inverse of its variance:
+
+\begin{align*}
+w_i
+=\frac{1/\sigma_i^2}{\displaystyle\sum_j 1/\sigma_j^2}.
+\end{align*}
+\vspace{-.2in}
+
+The resulting variance is
+
+\begin{align*}
+\sigma_{\mathrm{blend}}^2
+=\frac{1}{\displaystyle\sum_j 1/\sigma_j^2}.
+\end{align*}
+\vspace{-.2in}
+
+This is \textbf{inverse-variance weighting}. A measurement with twice the
+standard deviation has four times the variance and receives only one-fourth as
+much raw weight. The noisy thermometer is not fired; it is merely 
+asked to speak more quietly.
+
+Let's check the theory with 100,000 simulated pairs:
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=single,framesep=3mm]
+fusion_rng = np.random.default_rng(7)
+true_temp = 20
+m1 = true_temp + fusion_rng.normal(0, 2, 100000)
+m2 = true_temp + fusion_rng.normal(0, 1, 100000)
+
+naive = (m1 + m2) / 2
+variances = np.array([4., 1.])
+blend_weights = (1/variances) / (1/variances).sum()
+weighted = blend_weights[0]*m1 + blend_weights[1]*m2
+
+print(blend_weights)
+print(naive.std(ddof=1).round(3),
+      weighted.std(ddof=1).round(3))
+\end{Verbatim}
+\vspace{-.2in}
+
+\begin{Verbatim}[fontsize=\small,samepage=true,frame=leftline,framesep=5mm,framerule=1mm]
+[0.2 0.8]
+1.118 0.895
+\end{Verbatim}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\textwidth,
+  alt={Four overlaid histogram outlines of reported temperature (horizontal
+  axis, 13 to 27) drawn as densities, with a dashed vertical line at the true
+  value, 20. Thermometer 1 (blue, sd 2) is the broadest and lowest, peaking
+  near 0.2. The 50-50 average (green, sd 1.118) peaks near 0.36, thermometer
+  2 (orange, sd 1) near 0.4, and the inverse-variance blend (red, 20 percent
+  to 80 percent, sd 0.894) is the narrowest and tallest, peaking near 0.44.
+  All four are centered on 20.}]{covfusion.png}
+\caption{Distributions from 100,000 trials with independent, unbiased errors.
+The 50--50 average is broader than thermometer 2 alone. The inverse-variance
+blend uses 20\% of thermometer 1 and 80\% of thermometer 2 and is narrower than
+either input. The legend reports the theoretical standard deviations; the
+simulation agrees up to sampling variation.}
+\label{fig:covfusion}
+\end{figure}
+
+Under the assumptions we've stated and with the variances known correctly,
+the optimally weighted linear blend cannot be worse than the better sensor:
+using only that sensor is one of the allowable choices. The optimization can
+choose that endpoint if the other measurement contributes nothing. Here it
+chooses to keep a small amount of thermometer 1 because its independent error
+still carries some new information.
+
+The assumptions matter, though. Two especially important complications are
+correlation and bias.
+
+\subsection{When the errors are correlated}
+
+\index{correlated errors}
+\index{shared error}
+
+Suppose both thermometers are affected by the same room draft, reference
+voltage, or calibration procedure. Then their errors may move together. Write
+
+\begin{align*}
+c=\operatorname{Cov}(E_1,E_2).
+\end{align*}
+\vspace{-.2in}
+
+The blend's variance is now
+
+\begin{align*}
+V(w)
+=w^2\sigma_1^2+(1-w)^2\sigma_2^2+2w(1-w)c.
+\end{align*}
+\vspace{-.2in}
+
+The positive covariance term is information overlap. If both thermometers tend
+to be high on the same occasions, averaging them does not cancel that shared
+error. Two thermometers making the same mistake are not two independent
+witnesses; they're one rumor in stereo.
+
+The effect is especially clear for two equally precise sensors, each with
+variance $\sigma^2$ and error correlation $\rho$. Their ordinary average has
+variance
+
+\begin{align*}
+\operatorname{Var}\!\left(\frac{E_1+E_2}{2}\right)
+=\frac{\sigma^2}{2}(1+\rho).
+\end{align*}
+\vspace{-.2in}
+
+If $\rho=0$, independent errors cut the variance in half. If $\rho=1$, the two
+errors are identical and averaging gives no improvement at all. Negative
+correlation can make the average even more stable because the errors tend to
+cancel.
+
+With unequal variances and covariance $c$, the variance-minimizing weight on
+$M_1$ is
+
+\begin{align*}
+w^*
+=\frac{\sigma_2^2-c}
+       {\sigma_1^2+\sigma_2^2-2c}.
+\end{align*}
+\vspace{-.2in}
+
+When $c=0$, this reduces to the inverse-variance rule above. When $c\ne0$, the
+off-diagonal covariance prevents us from counting shared information twice.
+This is one of the practical reasons covariance matrices matter: separate
+error bars are not enough when the errors are related.
+
+Bias is a different issue. A thermometer can be wrong with admirable
+consistency: tightly clustered, highly repeatable, and systematically two
+degrees high. Covariance describes spread around a mean; it does not know
+whether the mean has wandered off. Our fusion calculation assumed zero-mean
+errors, so a real analysis should examine bias as well as covariance.
+
+\section{Where this goes next}
+
+Covariance now connects several ideas that can otherwise look unrelated:
+
+\begin{compactitem}
+\item In exploratory data analysis, covariance becomes correlation after the
+units are removed.
+\item In a multivariate Gaussian, a covariance matrix describes the size,
+shape, and orientation of the cloud.
+\item In uncertainty propagation, a linear transformation carries covariance
+from $\Sigma$ to $A\Sigma A^{\mathsf{T}}$.
+\item In weighted least squares and measurement fusion, variance and covariance
+determine how much each source of information should count.
+\item In principal component analysis, directions with large and small
+variance are extracted from a covariance matrix.
+\end{compactitem}
+
+The same ideas form the entry point to \textbf{state estimation}. A state
+estimate -- a vehicle's position and velocity, for instance -- is often
+carried together with a covariance matrix describing its uncertainty. A model
+moves both the estimated state and its covariance forward. New disturbances
+add uncertainty. A sensor reading is then blended with the prediction according
+to how uncertain they are and how their errors are related.
+
+Repeated prediction and measurement fusion is the basic rhythm of a Kalman
+filter. This chapter hasn't derived that algorithm, but it has introduced the
+language the derivation uses: uncertainty as a cloud, covariance as the
+cloud's shape, $A\Sigma A^{\mathsf{T}}$ as the rule for moving that cloud
+through a linear model, and covariance-aware weighting as the rule for
+combining information without double-counting it.
+
+One terminology warning before moving on: this chapter used
+\textit{measurement fusion} to mean combining uncertain readings of a common
+quantity. The next chapter uses \textit{data fusion} in another common sense:
+merging information from multiple tables or data sets. Both combine information, 
+but the mechanics are quite different. 
+
+\section{The whole chapter in one breath}
+
+Covariance averages products of centered deviations; correlation removes its
+units. A covariance matrix packages every variance and pairwise covariance in
+a collection, and for a multivariate Gaussian it describes the joint cloud.
+The variance of a linear combination contains cross terms, so covariance tells
+us whether errors reinforce or cancel. Under the linear map
+$\mathbf{y}=A\mathbf{x}$, the covariance becomes $A\Sigma A^{\mathsf{T}}$.
+Independent, unbiased measurements are optimally blended by inverse variance;
+correlated errors require the full covariance matrix to avoid double-counting
+shared information. This same bookkeeping underlies uncertainty propagation,
+sensor fusion, and state estimation.
