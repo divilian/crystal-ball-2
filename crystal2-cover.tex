@@ -1,0 +1,23 @@
+% Add the cover before the title page so it shares the book's tag tree.
+\hypersetup{pageanchor=false}
+\newgeometry{margin=0pt,noheadfoot}
+\thispagestyle{empty}
+\begingroup
+\setlength{\parskip}{0pt}
+\noindent\makebox[\textwidth][c]{%
+  \includegraphics[
+    width=\textwidth,height=\dimexpr\textheight-1pt\relax,keepaspectratio,
+    alt={The Crystal Ball Instruction Manual.
+      Volume Two: Foundations for Data Science.
+      Version 1.5. Stephen Davies, Ph.D., and Evan C. Coleman, Ph.D.
+      University of Mary Washington.
+      A crystal ball on a golden background.}
+  ]{front_cover.pdf}%
+}
+\clearpage
+\endgroup
+\thispagestyle{empty}
+\null
+\restoregeometry
+\setcounter{page}{1}
+\hypersetup{pageanchor=true}

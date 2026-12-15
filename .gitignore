@@ -1,0 +1,16 @@
+__pycache__
+src
+/cover.pdf
+/front_cover.pdf
+/crystal2.pdf
+/crystal2_wcover.pdf
+*.aux
+*.idx
+*.ilg
+*.ind
+*.toc
+*.out
+*.log
+*.wmf
+.R*
+regex
